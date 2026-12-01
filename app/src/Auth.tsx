@@ -157,7 +157,10 @@ export default function Auth({ onAuthenticated }: AuthProps) {
           }
         }
 
-        if (response.status !== 503) {
+        if (
+          response.status !== 503 &&
+          !(mode === "login" && response.status === 401)
+        ) {
           if (!response.ok) {
             setError(data.error ?? "Authentication failed.")
             return

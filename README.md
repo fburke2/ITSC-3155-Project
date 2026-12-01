@@ -49,7 +49,7 @@ On Windows, you can also run `run-app.cmd` from the repository root. It installs
 ## Implemented Features
 
 - Secure database-backed login and account creation, with scrypt password hashes and presentation demo credentials.
-- Database-free presentation login: a salted PBKDF2 demo account and newly created accounts remain in browser storage until MySQL is configured.
+- Local login fallback: a salted PBKDF2 presentation account and newly created accounts remain in browser storage and can sign in when the API is unavailable or the account is not present in the database.
 - Survey for a degree goal and one or more areas of interest, with edit and reset actions.
 - Graduate planning and certification follow-up prompts for degree type, with salary asked only when the user has a degree.
 - Degree status question with a salary range follow-up for users who already have a degree; submitting the survey opens Course Selection.

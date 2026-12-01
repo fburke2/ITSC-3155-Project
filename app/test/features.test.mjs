@@ -71,6 +71,40 @@ function chooseInterest(label) {
 }
 
 describe("Authentication", () => {
+  it("uses the local presentation account when the API does not have it seeded", async () => {
+    const originalFetch = globalThis.fetch
+    let authenticatedUser
+    const onAuthenticated = (user) => {
+      authenticatedUser = user
+    }
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 401,
+      text: async () =>
+        JSON.stringify({ error: "Invalid email or password." }),
+    })
+
+    try {
+      render(React.createElement(Auth, { onAuthenticated }))
+      fireEvent.change(screen.getByLabelText("Email"), {
+        target: { value: "demo@courseexplorer.local" },
+      })
+      fireEvent.change(screen.getByLabelText("Password"), {
+        target: { value: "Presentation1!" },
+      })
+      fireEvent.click(screen.getByRole("button", { name: "Sign in" }))
+
+      await waitFor(() => {
+        assert.deepEqual(authenticatedUser, {
+          id: 0,
+          email: "demo@courseexplorer.local",
+        })
+      })
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
   it("reports invalid credentials from the login API", async () => {
     const originalFetch = globalThis.fetch
     globalThis.fetch = async () => ({
