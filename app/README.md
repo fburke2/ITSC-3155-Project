@@ -6,6 +6,8 @@ Account creation and login use the MySQL `User` table. Successful sign-in
 creates an HTTP-only session cookie, and survey, course-selection, and degree
 survey data are read and written for the signed-in account. Signing out revokes
 the current database session; deleting an account also deletes its related data.
+Three failed login attempts within 30 seconds trigger a 10-second lockout. This
+in-memory demo lockout resets when the API restarts.
 
 The MySQL database must already exist; these commands only connect to it and
 apply the app's tables and seed data. Survey answers use the existing

@@ -245,6 +245,37 @@ describe("Authentication", () => {
     }
   })
 
+  it("shows the lockout message returned by the login API", async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = async () =>
+      apiResponse(
+        {
+          error:
+            "Too many incorrect password attempts. Try again in 10 seconds.",
+        },
+        429
+      )
+
+    try {
+      render(React.createElement(Auth, { onAuthenticated: () => {} }))
+      fireEvent.change(screen.getByLabelText("Email"), {
+        target: { value: "student@example.com" },
+      })
+      fireEvent.change(screen.getByLabelText("Password"), {
+        target: { value: "wrongpassword" },
+      })
+      fireEvent.click(screen.getByRole("button", { name: "Sign in" }))
+
+      const alert = await screen.findByRole("alert")
+      assert.equal(
+        alert.textContent,
+        "Too many incorrect password attempts. Try again in 10 seconds."
+      )
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
   it("validates matching passwords during account creation", async () => {
     render(React.createElement(Auth, { onAuthenticated: () => {} }))
     fireEvent.click(

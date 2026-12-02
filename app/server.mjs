@@ -14,6 +14,10 @@ const maxBodyBytes = 1024 * 1024
 const maxClasses = 100
 const sessionCookieName = "course_explorer_session"
 const sessionLifetimeMs = 30 * 24 * 60 * 60 * 1000
+const maxLoginFailures = 3
+const loginFailureWindowMs = 30_000
+const loginLockoutMs = 10_000
+const loginAttempts = new Map()
 
 class RequestError extends Error {
   constructor(status, message) {
@@ -195,6 +199,44 @@ function requirePassword(value) {
   return value
 }
 
+function getLoginLockoutUntil(email) {
+  const attempt = loginAttempts.get(email)
+  if (!attempt) return null
+
+  const now = Date.now()
+  if (attempt.lockedUntil && attempt.lockedUntil > now) {
+    return attempt.lockedUntil
+  }
+  if (attempt.lockedUntil || attempt.windowExpiresAt <= now) {
+    loginAttempts.delete(email)
+  }
+  return null
+}
+
+function recordFailedLogin(email) {
+  const now = Date.now()
+  const previous = loginAttempts.get(email)
+  const attempt =
+    previous && previous.windowExpiresAt > now
+      ? previous
+      : { failures: 0, windowExpiresAt: now + loginFailureWindowMs }
+
+  attempt.failures += 1
+  if (attempt.failures >= maxLoginFailures) {
+    attempt.lockedUntil = now + loginLockoutMs
+  }
+  loginAttempts.set(email, attempt)
+  return attempt.lockedUntil ?? null
+}
+
+function throwLoginLockout(lockedUntil) {
+  const secondsRemaining = Math.ceil((lockedUntil - Date.now()) / 1000)
+  throw new RequestError(
+    429,
+    `Too many incorrect password attempts. Try again in ${secondsRemaining} seconds.`
+  )
+}
+
 export function hashPassword(password) {
   const salt = randomBytes(16).toString("base64")
   const derivedKey = scryptSync(password, salt, 64)
@@ -339,10 +381,16 @@ async function handleAuth(request, response, url) {
     const body = await readJsonBody(request)
     const email = requireEmail(body.email)
     const password = requirePassword(body.password)
+    const lockedUntil = getLoginLockoutUntil(email)
+    if (lockedUntil) throwLoginLockout(lockedUntil)
+
     const user = await prisma.user.findUnique({ where: { email } })
     if (!user || !verifyPassword(password, user.passwordHash)) {
+      const newLockoutUntil = recordFailedLogin(email)
+      if (newLockoutUntil) throwLoginLockout(newLockoutUntil)
       throw new RequestError(401, "Invalid email or password.")
     }
+    loginAttempts.delete(email)
     await createUserSession(user.id, response)
     sendJson(response, 200, { id: user.id, email: user.email })
     return
