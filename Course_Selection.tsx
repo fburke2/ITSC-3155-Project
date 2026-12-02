@@ -874,7 +874,7 @@ export default function Course_Selection(props: Course_SelectionProps) {
                     fontSize: "0.85em",
                 }}
             >
-                Your selected course is saved in this browser and restored
+                Course selections are stored with your account and restored
                 when you return.
             </p>
             {persistenceError ? (

@@ -211,7 +211,7 @@ export default function Survey({ onComplete }: SurveyProps) {
             Share your degree goals and interests to explore recommendations.
           </p>
           <p className="survey-note">
-            Responses are saved in this browser for this prototype.
+            Responses are saved to your account so you can access them again.
           </p>
         </header>
 

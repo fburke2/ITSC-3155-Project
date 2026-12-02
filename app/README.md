@@ -1,15 +1,38 @@
 # React + TypeScript + Vite
 
-## Degree survey SQL persistence
+## Account and survey data persistence
 
-Degree survey submissions are saved in browser storage and synced to MySQL when
-the API and a database configured by `DATABASE_URL` are available. The form
-continues to work locally without a database.
+Account creation and login use the MySQL `User` table. Successful sign-in
+creates an HTTP-only session cookie, and survey, course-selection, and degree
+survey data are read and written for the signed-in account. Signing out revokes
+the current database session; deleting an account also deletes its related data.
 
-1. Copy `.env.example` to `.env` and set `DATABASE_URL` to your MySQL database.
-2. From this directory, run `npm run db:generate` and `npm run db:deploy`.
-3. Run `npm run dev` with `npm run api` in a second terminal, or start the project
-   with `run-app.cmd` from the project root.
+The MySQL database must already exist; these commands only connect to it and
+apply the app's tables and seed data. Survey answers use the existing
+`UserInputInfo` table, while survey interests, course selections, degree-survey
+details, and sessions use account-linked tables.
+
+1. Copy `.env.example` to `.env` and set `DATABASE_URL` to the existing MySQL
+   database.
+2. Stop a running API process before regenerating Prisma Client (Windows can
+   lock its query-engine file), then run `npm run db:generate`.
+3. If the `20261202000000_account_data_retention` migration is recorded as
+   failed, resolve it for retry and deploy the corrected additive migration:
+
+   ```powershell
+   npx prisma migrate resolve --rolled-back 20261202000000_account_data_retention --schema prisma/schema.prisma
+   npm run db:deploy
+   ```
+
+   Do this only after confirming the deployed migration file is the corrected
+   one. It uses `CREATE TABLE IF NOT EXISTS` and does not create or drop the
+   database or existing user/course data.
+4. Run `npm run db:seed` only when you need the sample course catalog and
+   presentation account. Seeding creates missing records but leaves existing
+   users and courses unchanged; an already-existing presentation account's
+   password is not reset.
+5. Run `npm run dev` with `npm run api` in a second terminal, or start the
+   project with `run-app.cmd` from the project root.
 
 The API listens on `127.0.0.1:3001`; Vite proxies `/api` requests to it.
 

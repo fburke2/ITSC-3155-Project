@@ -13,35 +13,32 @@ model User {
   passwordHash    String          @db.VarChar(255)
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
-  surveyResponses SurveyResponse[]
+  inputInfo       UserInputInfo?
+  surveyInterests UserSurveyInterest[]
   courseSelection CourseSelection?
+  degreeSurvey    UserDegreeSurvey?
+  sessions        UserSession[]
 }
 
-model SurveyResponse {
-  id          Int              @id @default(autoincrement())
-  userId      Int
-  degreeGoal  String           @db.VarChar(255)
-  completedAt DateTime         @default(now())
-  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  interests   SurveyInterest[]
-
-  @@index([userId])
+model UserInputInfo {
+  id            Int      @id @default(autoincrement())
+  userId        Int      @unique
+  hasDegree     Boolean?
+  degreeGoal    String?  @db.VarChar(255)
+  plannedDegree String?  @db.VarChar(255)
+  salaryRange   String?  @db.VarChar(100)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @default(now()) @updatedAt
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
-model Interest {
-  id       Int              @id @default(autoincrement())
-  name     String           @unique @db.VarChar(100)
-  surveys  SurveyInterest[]
-}
+model UserSurveyInterest {
+  userId   Int
+  interest String @db.VarChar(100)
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-model SurveyInterest {
-  surveyResponseId Int
-  interestId       Int
-  surveyResponse   SurveyResponse @relation(fields: [surveyResponseId], references: [id], onDelete: Cascade)
-  interest         Interest       @relation(fields: [interestId], references: [id], onDelete: Cascade)
-
-  @@id([surveyResponseId, interestId])
-  @@index([interestId])
+  @@id([userId, interest])
+  @@index([interest])
 }
 
 model Course {
@@ -71,21 +68,35 @@ model CourseSelection {
   @@index([courseId])
 }
 
-model DegreeSurvey {
-  id         Int                 @id @default(autoincrement())
-  school     String              @db.VarChar(255)
-  degree     String              @db.VarChar(255)
-  createdAt  DateTime            @default(now())
-  classes    DegreeSurveyClass[]
+model UserDegreeSurvey {
+  id        Int                     @id @default(autoincrement())
+  userId    Int                     @unique
+  school    String                  @db.VarChar(255)
+  degree    String                  @db.VarChar(255)
+  createdAt DateTime                @default(now())
+  user      User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  classes   UserDegreeSurveyClass[]
 }
 
-model DegreeSurveyClass {
-  id             Int          @id @default(autoincrement())
-  degreeSurveyId Int
-  name           String       @db.VarChar(255)
-  credits        Decimal      @db.Decimal(5, 1)
-  description    String?      @db.Text
-  degreeSurvey   DegreeSurvey @relation(fields: [degreeSurveyId], references: [id], onDelete: Cascade)
+model UserDegreeSurveyClass {
+  id                    Int             @id @default(autoincrement())
+  degreeSurveyId        Int
+  name                  String          @db.VarChar(255)
+  credits               Decimal         @db.Decimal(5, 1)
+  description           String?         @db.Text
+  degreeSurvey          UserDegreeSurvey @relation(fields: [degreeSurveyId], references: [id], onDelete: Cascade)
 
   @@index([degreeSurveyId])
+}
+
+model UserSession {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  tokenHash String   @unique @db.Char(64)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }

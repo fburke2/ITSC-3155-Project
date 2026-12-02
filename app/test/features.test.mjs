@@ -10,12 +10,13 @@ import {
 import { after, afterEach, before, beforeEach, describe, it } from "mocha"
 import { createServer } from "vite"
 
-const COURSE_SELECTION_KEY = "courseSelection.v1"
+const database = { survey: null, course: null, degree: null }
 let React
 let App
 let ClassInformation
 let CourseInformation
 let Course_Selection
+let DegreeSurvey
 let Survey
 let Auth
 let vite
@@ -26,13 +27,14 @@ before(async () => {
     server: { middlewareMode: true },
     appType: "custom",
   })
-  const [reactModule, appModule, classInfoModule, courseInfoModule, courseSelectionModule, surveyModule, authModule] =
+  const [reactModule, appModule, classInfoModule, courseInfoModule, courseSelectionModule, degreeSurveyModule, surveyModule, authModule] =
     await Promise.all([
       import("react"),
       vite.ssrLoadModule("/src/App.tsx"),
       vite.ssrLoadModule("/../ClassInformation.tsx"),
       vite.ssrLoadModule("/../CourseInformation.tsx"),
       vite.ssrLoadModule("/../Course_Selection.tsx"),
+      vite.ssrLoadModule("/../DegreeSurvey.tsx"),
       vite.ssrLoadModule("/../Survey.tsx"),
       vite.ssrLoadModule("/src/Auth.tsx"),
     ])
@@ -41,6 +43,7 @@ before(async () => {
   ClassInformation = classInfoModule.default
   CourseInformation = courseInfoModule.default
   Course_Selection = courseSelectionModule.default
+  DegreeSurvey = degreeSurveyModule.default
   Survey = surveyModule.default
   Auth = authModule.default
 })
@@ -56,10 +59,60 @@ afterEach(() => {
 })
 
 beforeEach(() => {
-  window.localStorage.setItem(
-    "courseExplorer.auth.v1",
-    JSON.stringify({ id: 1, email: "demo@courseexplorer.local" })
-  )
+  database.survey = null
+  database.course = null
+  database.degree = null
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url)
+    const method = options.method ?? "GET"
+    if (path === "/api/auth/me") {
+      return apiResponse({ id: 1, email: "demo@courseexplorer.local" })
+    }
+    if (path === "/api/auth/login" || path === "/api/auth/register") {
+      return apiResponse(
+        { id: 1, email: "demo@courseexplorer.local" },
+        path.endsWith("register") ? 201 : 200
+      )
+    }
+    if (path === "/api/auth/logout" || path === "/api/auth/account") {
+      return apiResponse({ loggedOut: true })
+    }
+    if (path === "/api/survey") {
+      if (method === "GET") return apiResponse(database.survey)
+      if (method === "PUT") {
+        database.survey = JSON.parse(options.body)
+        return apiResponse({ saved: true })
+      }
+      if (method === "DELETE") {
+        database.survey = null
+        database.course = null
+        return apiResponse({ deleted: true })
+      }
+    }
+    if (path === "/api/course-selection") {
+      if (method === "GET") return apiResponse(database.course)
+      if (method === "PUT") {
+        database.course = JSON.parse(options.body)
+        return apiResponse({ saved: true })
+      }
+      if (method === "DELETE") {
+        database.course = null
+        return apiResponse({ deleted: true })
+      }
+    }
+    if (path === "/api/degree-surveys") {
+      if (method === "GET") return apiResponse(database.degree)
+      if (method === "PUT") {
+        database.degree = JSON.parse(options.body)
+        return apiResponse({ saved: true })
+      }
+      if (method === "DELETE") {
+        database.degree = null
+        return apiResponse({ deleted: true })
+      }
+    }
+    return apiResponse({ error: "Not found." }, 404)
+  }
 })
 
 function selectOption(label, value) {
@@ -70,34 +123,95 @@ function chooseInterest(label) {
   fireEvent.click(screen.getByLabelText(label))
 }
 
+function apiResponse(data, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => data,
+    text: async () => JSON.stringify(data),
+  }
+}
+
 describe("Authentication", () => {
-  it("uses the local presentation account when the API does not have it seeded", async () => {
+  it("authenticates with the database API", async () => {
     const originalFetch = globalThis.fetch
     let authenticatedUser
     const onAuthenticated = (user) => {
       authenticatedUser = user
     }
-    globalThis.fetch = async () => ({
-      ok: false,
-      status: 401,
-      text: async () =>
-        JSON.stringify({ error: "Invalid email or password." }),
-    })
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url, "/api/auth/login")
+      assert.equal(options.method, "POST")
+      assert.deepEqual(JSON.parse(options.body), {
+        email: "student@example.com",
+        password: "StrongPassword1!",
+      })
+      return apiResponse({ id: 8, email: "student@example.com" })
+    }
 
     try {
       render(React.createElement(Auth, { onAuthenticated }))
       fireEvent.change(screen.getByLabelText("Email"), {
-        target: { value: "demo@courseexplorer.local" },
+        target: { value: "student@example.com" },
       })
       fireEvent.change(screen.getByLabelText("Password"), {
-        target: { value: "Presentation1!" },
+        target: { value: "StrongPassword1!" },
       })
       fireEvent.click(screen.getByRole("button", { name: "Sign in" }))
 
       await waitFor(() => {
         assert.deepEqual(authenticatedUser, {
-          id: 0,
-          email: "demo@courseexplorer.local",
+          id: 8,
+          email: "student@example.com",
+        })
+      })
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it("creates an account through the database API", async () => {
+    const originalFetch = globalThis.fetch
+    let authenticatedUser
+    globalThis.fetch = async (url, options) => {
+      assert.equal(url, "/api/auth/register")
+      assert.equal(options.method, "POST")
+      assert.deepEqual(JSON.parse(options.body), {
+        email: "student@example.com",
+        password: "StrongPassword1!",
+      })
+      return apiResponse(
+        { id: 11, email: "student@example.com" },
+        201
+      )
+    }
+
+    try {
+      render(
+        React.createElement(Auth, {
+          onAuthenticated: (user) => {
+            authenticatedUser = user
+          },
+        })
+      )
+      fireEvent.click(
+        screen.getByRole("button", { name: "Need an account? Create one" })
+      )
+      fireEvent.change(screen.getByLabelText("Email"), {
+        target: { value: "student@example.com" },
+      })
+      fireEvent.change(screen.getByLabelText("Password"), {
+        target: { value: "StrongPassword1!" },
+      })
+      fireEvent.change(screen.getByLabelText("Confirm password"), {
+        target: { value: "StrongPassword1!" },
+      })
+      fireEvent.click(screen.getByRole("button", { name: "Create account" }))
+
+      await waitFor(() => {
+        assert.deepEqual(authenticatedUser, {
+          id: 11,
+          email: "student@example.com",
         })
       })
     } finally {
@@ -154,7 +268,7 @@ describe("Authentication", () => {
 })
 
 describe("Survey", () => {
-  it("shows a salary range only for users with a degree and saves the answers", async () => {
+  it("shows a salary range only for users with a degree and saves the answers to the database", async () => {
     render(React.createElement(Survey))
     await act(async () => {})
 
@@ -188,9 +302,7 @@ describe("Survey", () => {
     )
 
     await waitFor(() => {
-      const saved = JSON.parse(
-        window.localStorage.getItem("surveyPrototype.v1") ?? "null"
-      )
+      const saved = database.survey
       assert.equal(saved.hasDegree, true)
       assert.equal(saved.averageAnnualSalary, "$75,000-$99,999")
       assert.equal(saved.plannedDegree, undefined)
@@ -225,9 +337,7 @@ describe("Survey", () => {
     )
 
     await waitFor(() => {
-      const saved = JSON.parse(
-        window.localStorage.getItem("surveyPrototype.v1") ?? "null"
-      )
+      const saved = database.survey
       assert.equal(saved.hasDegree, false)
       assert.equal(saved.averageAnnualSalary, undefined)
       assert.equal(saved.plannedDegree, "Master's degree")
@@ -253,33 +363,27 @@ describe("Survey", () => {
   })
 
   it("clears saved survey and course selections when reset", async () => {
-    window.localStorage.setItem(
-      "surveyPrototype.v1",
-      JSON.stringify({
-        version: 1,
-        completed: true,
-        degreeGoal: "Explore degree paths and career options",
-        hasDegree: false,
-        interests: ["game development"],
-      })
-    )
-    window.localStorage.setItem(
-      COURSE_SELECTION_KEY,
-      JSON.stringify({
-        version: 1,
-        value: "game-dev-fundamentals",
-        name: "Game Development Fundamentals",
-        category: "Development",
-      })
-    )
+    database.survey = {
+      version: 1,
+      completed: true,
+      degreeGoal: "Explore degree paths and career options",
+      hasDegree: false,
+      interests: ["game development"],
+    }
+    database.course = {
+      version: 1,
+      value: "game-dev-fundamentals",
+      name: "Game Development Fundamentals",
+      category: "Development",
+    }
     render(React.createElement(Survey))
     await screen.findByText("Survey complete")
 
     fireEvent.click(screen.getByRole("button", { name: "Reset" }))
 
     await waitFor(() => {
-      assert.equal(window.localStorage.getItem("surveyPrototype.v1"), null)
-      assert.equal(window.localStorage.getItem(COURSE_SELECTION_KEY), null)
+      assert.equal(database.survey, null)
+      assert.equal(database.course, null)
     })
     assert.ok(
       screen.getByRole("button", { name: "Show my recommendations" })
@@ -288,8 +392,9 @@ describe("Survey", () => {
 })
 
 describe("Course Selection", () => {
-  it("filters courses and restores a selected course from browser storage", async () => {
+  it("filters courses and restores a selected course from the database", async () => {
     render(React.createElement(Course_Selection))
+    await act(async () => {})
 
     fireEvent.change(screen.getByPlaceholderText("Type course name..."), {
       target: { value: "web" },
@@ -299,10 +404,11 @@ describe("Course Selection", () => {
     )
 
     await waitFor(() => {
-      const saved = JSON.parse(
-        window.localStorage.getItem(COURSE_SELECTION_KEY) ?? "null"
-      )
+      const saved = database.course
       assert.equal(saved.value, "web-dev-modern")
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
 
     cleanup()
@@ -315,7 +421,7 @@ describe("Course Selection", () => {
       )
     })
     assert.match(
-      screen.getByText(/Your selected course is saved in this browser/).textContent ??
+      screen.getByText(/stored with your account/).textContent ??
         "",
       /restored when you return/
     )
@@ -323,6 +429,7 @@ describe("Course Selection", () => {
 
   it("filters by category and supports keyboard course selection", async () => {
     render(React.createElement(Course_Selection))
+    await act(async () => {})
 
     fireEvent.change(screen.getAllByRole("combobox")[0], {
       target: { value: "Science" },
@@ -333,28 +440,26 @@ describe("Course Selection", () => {
     fireEvent.keyDown(search, { key: "Enter" })
 
     await waitFor(() => {
-      const saved = JSON.parse(
-        window.localStorage.getItem(COURSE_SELECTION_KEY) ?? "null"
-      )
+      const saved = database.course
       assert.equal(saved.value, "science-communication")
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
     })
   })
 })
 
 describe("Course Information", () => {
-  it("shows prominent sample salary, credits, semesters, and class information link", () => {
-    window.localStorage.setItem(
-      COURSE_SELECTION_KEY,
-      JSON.stringify({
-        version: 1,
-        value: "game-dev-fundamentals",
-        name: "Game Development Fundamentals",
-        category: "Development",
-      })
-    )
+  it("shows prominent sample salary, credits, semesters, and class information link", async () => {
+    database.course = {
+      version: 1,
+      value: "game-dev-fundamentals",
+      name: "Game Development Fundamentals",
+      category: "Development",
+    }
     render(React.createElement(CourseInformation))
 
-    assert.ok(screen.getByText("Game Development Fundamentals"))
+    assert.ok(await screen.findByText("Game Development Fundamentals"))
     const metricLabels = Array.from(
       document.querySelectorAll(".course-info-metric span"),
       (label) => label.textContent
@@ -375,47 +480,41 @@ describe("Course Information", () => {
     )
   })
 
-  it("identifies metrics that are not available for a selected course", () => {
-    window.localStorage.setItem(
-      COURSE_SELECTION_KEY,
-      JSON.stringify({
-        version: 1,
-        value: "design-intro",
-        name: "Intro to Product Design",
-        category: "Design",
-      })
-    )
+  it("identifies metrics that are not available for a selected course", async () => {
+    database.course = {
+      version: 1,
+      value: "design-intro",
+      name: "Intro to Product Design",
+      category: "Design",
+    }
     render(React.createElement(CourseInformation))
 
-    assert.equal(screen.getAllByText("Not provided").length, 3)
+    assert.equal((await screen.findAllByText("Not provided")).length, 3)
   })
 })
 
 describe("Class Information", () => {
-  it("shows selected course details and prerequisites", () => {
-    window.localStorage.setItem(
-      COURSE_SELECTION_KEY,
-      JSON.stringify({
-        version: 1,
-        value: "web-dev-modern",
-        name: "Modern Web Development",
-        category: "Development",
-      })
-    )
+  it("shows selected course details and prerequisites from the database", async () => {
+    database.course = {
+      version: 1,
+      value: "web-dev-modern",
+      name: "Modern Web Development",
+      category: "Development",
+    }
     render(React.createElement(ClassInformation))
 
-    assert.ok(screen.getByRole("heading", { name: "Class information" }))
-    assert.ok(screen.getByRole("heading", { name: "Modern Web Development" }))
+    assert.ok(await screen.findByRole("heading", { name: "Class information" }))
+    assert.ok(await screen.findByRole("heading", { name: "Modern Web Development" }))
     assert.ok(screen.getByText("ITSC 3155"))
     assert.ok(screen.getByText("Accessible interfaces"))
     assert.ok(screen.getByText("General Programming Basics"))
   })
 
-  it("shows a prompt to select a course when there is no saved selection", () => {
+  it("shows a prompt to select a course when there is no saved selection", async () => {
     render(React.createElement(ClassInformation))
 
     assert.ok(
-      screen.getByRole("heading", {
+      await screen.findByRole("heading", {
         name: "Select a course to see its information",
       })
     )
@@ -432,6 +531,7 @@ describe("Application navigation", () => {
   it("opens Course Selection after the survey is submitted", async () => {
     window.location.hash = "#survey"
     render(React.createElement(App))
+    await screen.findByLabelText("What is your degree goal?")
 
     selectOption("What is your degree goal?", "Explore degree paths and career options")
     fireEvent.click(screen.getByLabelText("No"))
@@ -450,7 +550,7 @@ describe("Application navigation", () => {
   it("opens the degree survey from its conditional survey link", async () => {
     window.location.hash = "#survey"
     render(React.createElement(App))
-    await act(async () => {})
+    await screen.findByRole("link", { name: "Degree Survey" })
 
     assert.equal(
       screen.getByRole("link", { name: "Degree Survey" }).getAttribute("href"),
@@ -472,6 +572,7 @@ describe("Application navigation", () => {
   it("opens the degree survey from the top navigation tab", async () => {
     window.location.hash = "#survey"
     render(React.createElement(App))
+    await screen.findByRole("link", { name: "Degree Survey" })
 
     fireEvent.click(screen.getByRole("link", { name: "Degree Survey" }))
 
@@ -482,54 +583,65 @@ describe("Application navigation", () => {
 
   it("saves school, degree, and repeatable class details", async () => {
     window.location.hash = "#degree-survey"
-    render(React.createElement(App))
-
     const originalFetch = globalThis.fetch
     let requestUrl
     let requestOptions
     globalThis.fetch = async (url, options) => {
-      requestUrl = url
-      requestOptions = options
-      return {
-        ok: true,
-        json: async () => ({ id: 12 }),
+      if (url === "/api/auth/me") {
+        return apiResponse({ id: 1, email: "student@example.com" })
       }
+      if (url === "/api/degree-surveys" && !options?.method) {
+        return apiResponse(database.degree)
+      }
+      if (url === "/api/degree-surveys" && options.method === "PUT") {
+        requestUrl = url
+        requestOptions = options
+        database.degree = JSON.parse(options.body)
+        return apiResponse({ saved: true })
+      }
+      return originalFetch(url, options)
     }
 
-    fireEvent.change(screen.getByLabelText("What school did you attend?"), {
-      target: { value: "Charlotte University" },
-    })
-    fireEvent.change(screen.getByLabelText("What degree have you earned?"), {
-      target: { value: "Bachelor's degree" },
-    })
-    fireEvent.change(screen.getAllByLabelText("Class name")[0], {
-      target: { value: "Intro to Programming" },
-    })
-    fireEvent.change(screen.getByLabelText("Credits earned"), {
-      target: { value: "3" },
-    })
-    fireEvent.change(screen.getByLabelText("Class description"), {
-      target: { value: "Programming fundamentals" },
-    })
-    fireEvent.click(screen.getByRole("button", { name: "Add another class" }))
-    fireEvent.change(screen.getAllByLabelText("Class name")[1], {
-      target: { value: "Data Structures" },
-    })
-    fireEvent.change(screen.getAllByLabelText("Credits earned")[1], {
-      target: { value: "4" },
-    })
-
-    fireEvent.click(screen.getByRole("button", { name: "Save degree details" }))
-
     try {
+      render(React.createElement(App))
       await waitFor(() => {
-        assert.ok(
-          screen.getByText("Saved in this browser and the SQL database.")
+        assert.equal(
+          screen.getByRole("button", { name: "Save degree details" }).disabled,
+          false
         )
       })
+      fireEvent.change(screen.getByLabelText("What school did you attend?"), {
+        target: { value: "Charlotte University" },
+      })
+      fireEvent.change(screen.getByLabelText("What degree have you earned?"), {
+        target: { value: "Bachelor's degree" },
+      })
+      fireEvent.change(screen.getAllByLabelText("Class name")[0], {
+        target: { value: "Intro to Programming" },
+      })
+      fireEvent.change(screen.getByLabelText("Credits earned"), {
+        target: { value: "3" },
+      })
+      fireEvent.change(screen.getByLabelText("Class description"), {
+        target: { value: "Programming fundamentals" },
+      })
+      fireEvent.click(screen.getByRole("button", { name: "Add another class" }))
+      fireEvent.change(screen.getAllByLabelText("Class name")[1], {
+        target: { value: "Data Structures" },
+      })
+      fireEvent.change(screen.getAllByLabelText("Credits earned")[1], {
+        target: { value: "4" },
+      })
+
+      fireEvent.click(screen.getByRole("button", { name: "Save degree details" }))
+
+      await waitFor(() => {
+        assert.ok(screen.getByText("Saved to your account and the SQL database."))
+      })
       assert.equal(requestUrl, "/api/degree-surveys")
-      assert.equal(requestOptions.method, "POST")
+      assert.equal(requestOptions.method, "PUT")
       assert.deepEqual(JSON.parse(requestOptions.body), {
+        version: 1,
         school: "Charlotte University",
         degree: "Bachelor's degree",
         classes: [
@@ -541,25 +653,36 @@ describe("Application navigation", () => {
           { name: "Data Structures", credits: 4, description: "" },
         ],
       })
-      const locallySaved = JSON.parse(
-        window.localStorage.getItem("degreeSurvey.v1") ?? "null"
-      )
-      assert.equal(locallySaved.school, "Charlotte University")
-      assert.equal(locallySaved.classes.length, 2)
+
+      cleanup()
+      globalThis.fetch = originalFetch
+      render(React.createElement(DegreeSurvey))
+      await waitFor(() => {
+        assert.equal(
+          screen.getByLabelText("What school did you attend?").value,
+          "Charlotte University"
+        )
+      })
+      assert.equal(screen.getAllByLabelText("Class name").length, 2)
     } finally {
       globalThis.fetch = originalFetch
     }
   })
 
-  it("keeps degree survey responses locally when the SQL API is unavailable", async () => {
-    window.location.hash = "#degree-survey"
+  it("surfaces database errors instead of claiming degree survey data was saved", async () => {
     const originalFetch = globalThis.fetch
     globalThis.fetch = async () => {
       throw new Error("Failed to fetch")
     }
 
     try {
-      render(React.createElement(App))
+      render(React.createElement(DegreeSurvey))
+      await waitFor(() => {
+        assert.equal(
+          screen.getByRole("button", { name: "Save degree details" }).disabled,
+          false
+        )
+      })
       fireEvent.change(screen.getByLabelText("What school did you attend?"), {
         target: { value: "Local University" },
       })
@@ -577,17 +700,8 @@ describe("Application navigation", () => {
       )
 
       await waitFor(() => {
-        assert.ok(screen.getByText("Saved in this browser."))
-        assert.ok(screen.getByText("SQL sync failed: Failed to fetch"))
+        assert.ok(screen.getByText("Database save failed: Failed to fetch"))
       })
-
-      cleanup()
-      render(React.createElement(App))
-      assert.equal(
-        screen.getByLabelText("What school did you attend?").value,
-        "Local University"
-      )
-      assert.equal(screen.getByLabelText("Class name").value, "Writing")
     } finally {
       globalThis.fetch = originalFetch
     }

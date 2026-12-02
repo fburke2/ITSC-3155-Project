@@ -15,8 +15,41 @@ export interface CourseSelectionData {
   category: string
 }
 
-const SURVEY_STORAGE_KEY = "surveyPrototype.v1"
-const COURSE_SELECTION_STORAGE_KEY = "courseSelection.v1"
+export interface DegreeSurveyData {
+  version: 1
+  school: string
+  degree: string
+  classes: Array<{
+    name: string
+    credits: number
+    description: string
+  }>
+}
+
+const API_BASE = "/api"
+
+async function requestJson<T>(
+  path: string,
+  options?: RequestInit
+): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options?.headers,
+    },
+  })
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as
+      | { error?: string }
+      | null
+    throw new Error(body?.error ?? `Database request failed (${response.status})`)
+  }
+
+  if (response.status === 204) return undefined as T
+  return response.json() as Promise<T>
+}
 
 function isSurveyData(value: unknown): value is SurveyData {
   if (!value || typeof value !== "object") return false
@@ -48,40 +81,72 @@ function isCourseSelectionData(
   )
 }
 
-function readStoredData<T>(
-  key: string,
-  isValid: (value: unknown) => value is T
-): T | null {
-  const stored = window.localStorage.getItem(key)
-  if (!stored) return null
-
-  const parsed: unknown = JSON.parse(stored)
-  return isValid(parsed) ? parsed : null
+function isDegreeSurveyData(value: unknown): value is DegreeSurveyData {
+  if (!value || typeof value !== "object") return false
+  const data = value as Partial<DegreeSurveyData>
+  return (
+    data.version === 1 &&
+    typeof data.school === "string" &&
+    typeof data.degree === "string" &&
+    Array.isArray(data.classes) &&
+    data.classes.every(
+      (entry) =>
+        entry !== null &&
+        typeof entry === "object" &&
+        typeof entry.name === "string" &&
+        typeof entry.credits === "number" &&
+        Number.isFinite(entry.credits) &&
+        typeof entry.description === "string"
+    )
+  )
 }
 
 export async function readPersistedSurvey(): Promise<SurveyData | null> {
-  return readStoredData(SURVEY_STORAGE_KEY, isSurveyData)
+  const data = await requestJson<unknown>("/survey")
+  return isSurveyData(data) ? data : null
+}
+
+export async function readPersistedDegreeSurvey(): Promise<DegreeSurveyData | null> {
+  const data = await requestJson<unknown>("/degree-surveys")
+  return isDegreeSurveyData(data) ? data : null
 }
 
 export async function readPersistedCourseSelection(): Promise<CourseSelectionData | null> {
-  return readStoredData(COURSE_SELECTION_STORAGE_KEY, isCourseSelectionData)
+  const data = await requestJson<unknown>("/course-selection")
+  return isCourseSelectionData(data) ? data : null
+}
+
+export async function saveDegreeSurvey(data: DegreeSurveyData): Promise<void> {
+  await requestJson("/degree-surveys", {
+    method: "PUT",
+    body: JSON.stringify(data),
+  })
 }
 
 export async function saveSurvey(data: SurveyData): Promise<void> {
-  window.localStorage.setItem(SURVEY_STORAGE_KEY, JSON.stringify(data))
+  await requestJson("/survey", {
+    method: "PUT",
+    body: JSON.stringify(data),
+  })
 }
 
 export async function clearPersistedSurvey(): Promise<void> {
-  window.localStorage.removeItem(SURVEY_STORAGE_KEY)
-  window.localStorage.removeItem(COURSE_SELECTION_STORAGE_KEY)
+  await requestJson("/survey", { method: "DELETE" })
+}
+
+export async function clearPersistedDegreeSurvey(): Promise<void> {
+  await requestJson("/degree-surveys", { method: "DELETE" })
 }
 
 export async function clearPersistedCourseSelection(): Promise<void> {
-  window.localStorage.removeItem(COURSE_SELECTION_STORAGE_KEY)
+  await requestJson("/course-selection", { method: "DELETE" })
 }
 
 export async function saveCourseSelection(
   data: CourseSelectionData
 ): Promise<void> {
-  window.localStorage.setItem(COURSE_SELECTION_STORAGE_KEY, JSON.stringify(data))
+  await requestJson("/course-selection", {
+    method: "PUT",
+    body: JSON.stringify(data),
+  })
 }

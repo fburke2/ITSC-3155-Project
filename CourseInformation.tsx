@@ -1,12 +1,9 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import "./app/src/CourseInformation.css"
-
-interface CourseSelectionData {
-  version: 1
-  value: string
-  name: string
-  category: string
-}
+import {
+  readPersistedCourseSelection,
+  type CourseSelectionData,
+} from "./app/src/persistence"
 
 interface CourseSelectionUpdatedDetail {
   data?: CourseSelectionData | null
@@ -21,7 +18,6 @@ interface CourseEstimate {
   currency: string
 }
 
-const STORAGE_KEY = "courseSelection.v1"
 const COURSE_UPDATED_EVENT = "courseSelectionUpdated"
 const NOT_PROVIDED = "Not provided"
 
@@ -97,28 +93,6 @@ const estimates: CourseEstimate[] = [
   },
 ]
 
-function isValidSelection(value: unknown): value is CourseSelectionData {
-  if (!value || typeof value !== "object") return false
-  const selection = value as Partial<CourseSelectionData>
-  return (
-    selection.version === 1 &&
-    typeof selection.value === "string" &&
-    typeof selection.name === "string" &&
-    typeof selection.category === "string"
-  )
-}
-
-function readSelection(): CourseSelectionData | null {
-  try {
-    const stored = window.localStorage.getItem(STORAGE_KEY)
-    if (!stored) return null
-    const parsed: unknown = JSON.parse(stored)
-    return isValidSelection(parsed) ? parsed : null
-  } catch {
-    return null
-  }
-}
-
 function formatCurrency(amount: number, currency: string): string {
   try {
     return new Intl.NumberFormat(undefined, {
@@ -132,9 +106,10 @@ function formatCurrency(amount: number, currency: string): string {
 }
 
 export default function CourseInformation() {
-  const [selection, setSelection] = useState<CourseSelectionData | null>(() =>
-    typeof window === "undefined" ? null : readSelection()
-  )
+  const [selection, setSelection] = useState<CourseSelectionData | null>(null)
+  const [isLoading, setIsLoading] = useState(true)
+  const [persistenceError, setPersistenceError] = useState("")
+  const selectionRevision = useRef(0)
 
   const estimatesByValue = useMemo(
     () => new Map(estimates.map((estimate) => [estimate.value, estimate])),
@@ -145,25 +120,53 @@ export default function CourseInformation() {
     : undefined
 
   useEffect(() => {
-    function handleStorage(event: StorageEvent) {
-      if (event.key === STORAGE_KEY) setSelection(readSelection())
+    let active = true
+    async function loadSelection() {
+      const revision = selectionRevision.current
+      try {
+        const saved = await readPersistedCourseSelection()
+        if (!active || revision !== selectionRevision.current) return
+        setSelection(saved)
+        setPersistenceError("")
+      } catch (error) {
+        if (!active || revision !== selectionRevision.current) return
+        setPersistenceError(
+          error instanceof Error
+            ? error.message
+            : "Could not load the saved course selection."
+        )
+      } finally {
+        if (active && revision === selectionRevision.current) {
+          setIsLoading(false)
+        }
+      }
     }
 
     function handleSelectionUpdated(event: Event) {
       const detail = (event as CustomEvent<CourseSelectionUpdatedDetail>).detail
+      selectionRevision.current += 1
       if (detail?.data === null) {
         setSelection(null)
-      } else if (isValidSelection(detail?.data)) {
+        setPersistenceError("")
+        setIsLoading(false)
+      } else if (
+        detail?.data &&
+        typeof detail.data.value === "string" &&
+        typeof detail.data.name === "string" &&
+        typeof detail.data.category === "string"
+      ) {
         setSelection(detail.data)
+        setPersistenceError("")
+        setIsLoading(false)
       } else {
-        setSelection(readSelection())
+        void loadSelection()
       }
     }
 
-    window.addEventListener("storage", handleStorage)
+    void loadSelection()
     window.addEventListener(COURSE_UPDATED_EVENT, handleSelectionUpdated)
     return () => {
-      window.removeEventListener("storage", handleStorage)
+      active = false
       window.removeEventListener(COURSE_UPDATED_EVENT, handleSelectionUpdated)
     }
   }, [])
@@ -198,7 +201,13 @@ export default function CourseInformation() {
   return (
     <section className="course-info-panel" aria-live="polite">
       <h2>Course information</h2>
-      {!selection ? (
+      {persistenceError ? (
+        <p role="alert" className="course-info-empty">
+          Could not load course information: {persistenceError}
+        </p>
+      ) : isLoading ? (
+        <p className="course-info-empty">Loading course information...</p>
+      ) : !selection ? (
         <p className="course-info-empty">Select a course to see its details</p>
       ) : (
         <>

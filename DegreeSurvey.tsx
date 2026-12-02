@@ -1,5 +1,9 @@
-import { useId, useState, type FormEvent } from "react"
+import { useEffect, useId, useState, type FormEvent } from "react"
 import "./app/src/Survey.css"
+import {
+  readPersistedDegreeSurvey,
+  saveDegreeSurvey,
+} from "./app/src/persistence"
 
 interface ClassEntry {
   id: number
@@ -8,84 +12,52 @@ interface ClassEntry {
   description: string
 }
 
-interface DegreeSurveyData {
-  version: 1
-  school: string
-  degree: string
-  classes: Array<Omit<ClassEntry, "id" | "credits"> & { credits: number }>
-}
-
-const STORAGE_KEY = "degreeSurvey.v1"
-
-function isDegreeSurveyData(value: unknown): value is DegreeSurveyData {
-  if (!value || typeof value !== "object") return false
-  const data = value as {
-    version?: unknown
-    school?: unknown
-    degree?: unknown
-    classes?: unknown
-  }
-  return (
-    data.version === 1 &&
-    typeof data.school === "string" &&
-    typeof data.degree === "string" &&
-    Array.isArray(data.classes) &&
-    data.classes.every((classEntry: unknown) => {
-      if (!classEntry || typeof classEntry !== "object") return false
-      const entry = classEntry as Record<string, unknown>
-      return (
-        typeof entry.name === "string" &&
-        typeof entry.credits === "number" &&
-        Number.isFinite(entry.credits) &&
-        typeof entry.description === "string"
-      )
-    })
-  )
-}
-
-function readSavedDegreeSurvey(): {
-  data: DegreeSurveyData | null
-  errorMessage: string
-} {
-  try {
-    const stored = window.localStorage.getItem(STORAGE_KEY)
-    if (!stored) return { data: null, errorMessage: "" }
-
-    const parsed: unknown = JSON.parse(stored)
-    if (!isDegreeSurveyData(parsed)) {
-      throw new Error("Saved degree details have an invalid format.")
-    }
-    return { data: parsed, errorMessage: "" }
-  } catch (error) {
-    return {
-      data: null,
-      errorMessage:
-        error instanceof Error
-          ? `Could not load saved degree details: ${error.message}`
-          : "Could not load saved degree details.",
-    }
-  }
-}
-
 export default function DegreeSurvey() {
   const schoolId = useId()
   const degreeId = useId()
-  const [savedSurvey] = useState(readSavedDegreeSurvey)
-  const [school, setSchool] = useState(savedSurvey.data?.school ?? "")
-  const [degree, setDegree] = useState(savedSurvey.data?.degree ?? "")
+  const [school, setSchool] = useState("")
+  const [degree, setDegree] = useState("")
   const [classes, setClasses] = useState<ClassEntry[]>([
-    ...(savedSurvey.data?.classes.map((classEntry, index) => ({
-      ...classEntry,
-      credits: String(classEntry.credits),
-      id: index + 1,
-    })) ?? [{ id: 1, name: "", credits: "", description: "" }]),
+    { id: 1, name: "", credits: "", description: "" },
   ])
-  const [nextClassId, setNextClassId] = useState(
-    (savedSurvey.data?.classes.length ?? 1) + 1
-  )
+  const [nextClassId, setNextClassId] = useState(2)
   const [message, setMessage] = useState("")
-  const [errorMessage, setErrorMessage] = useState(savedSurvey.errorMessage)
+  const [errorMessage, setErrorMessage] = useState("")
+  const [isLoading, setIsLoading] = useState(true)
   const [isSaving, setIsSaving] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    void readPersistedDegreeSurvey()
+      .then((savedSurvey) => {
+        if (!active || !savedSurvey) return
+        setSchool(savedSurvey.school)
+        setDegree(savedSurvey.degree)
+        setClasses(
+          savedSurvey.classes.map((classEntry, index) => ({
+            ...classEntry,
+            credits: String(classEntry.credits),
+            id: index + 1,
+          }))
+        )
+        setNextClassId(savedSurvey.classes.length + 1)
+      })
+      .catch((error: unknown) => {
+        if (!active) return
+        setErrorMessage(
+          error instanceof Error
+            ? `Could not load saved degree details: ${error.message}`
+            : "Could not load saved degree details."
+        )
+      })
+      .finally(() => {
+        if (active) setIsLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
 
   function updateClass(id: number, field: keyof Omit<ClassEntry, "id">, value: string) {
     setClasses((current) =>
@@ -125,51 +97,17 @@ export default function DegreeSurvey() {
       })),
     }
 
+    setIsSaving(true)
     try {
-      window.localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ version: 1, ...submission })
-      )
-      setMessage("Saved in this browser.")
+      await saveDegreeSurvey({ version: 1, ...submission })
+      setMessage("Saved to your account and the SQL database.")
       setErrorMessage("")
     } catch (error) {
       setMessage("")
       setErrorMessage(
         error instanceof Error
-          ? `Could not save degree details in this browser: ${error.message}`
-          : "Could not save degree details in this browser."
-      )
-      return
-    }
-
-    setIsSaving(true)
-    try {
-      const response = await fetch("/api/degree-surveys", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(submission),
-      })
-      const result: unknown = await response.json()
-      if (!response.ok) {
-        const errorMessage =
-          result && typeof result === "object" && "error" in result
-            ? result.error
-            : null
-        throw new Error(
-          typeof errorMessage === "string"
-            ? errorMessage
-            : "Could not save degree information."
-        )
-      }
-
-      setMessage("Saved in this browser and the SQL database.")
-      setErrorMessage("")
-    } catch (error) {
-      const reason =
-        error instanceof Error ? error.message : "Could not save to SQL."
-      setMessage("Saved in this browser.")
-      setErrorMessage(
-        `SQL sync failed: ${reason}`
+          ? `Database save failed: ${error.message}`
+          : "Database save failed."
       )
     } finally {
       setIsSaving(false)
@@ -284,8 +222,12 @@ export default function DegreeSurvey() {
         </div>
 
         <div className="survey-actions">
-          <button className="survey-primary" type="submit" disabled={isSaving}>
-            {isSaving ? "Saving..." : "Save degree details"}
+          <button
+            className="survey-primary"
+            type="submit"
+            disabled={isLoading || isSaving}
+          >
+            {isLoading ? "Loading..." : isSaving ? "Saving..." : "Save degree details"}
           </button>
           <a className="survey-secondary survey-link-button" href="#survey">
             Back to the main survey

@@ -5,7 +5,7 @@ import Course_Selection from "../../Course_Selection"
 import CourseInformation from "../../CourseInformation"
 import ClassInformation from "../../ClassInformation"
 import DegreeSurvey from "../../DegreeSurvey"
-import Auth, { deleteLocalAccount } from "./Auth"
+import Auth from "./Auth"
 import "./App.css"
 
 type AppPage = "survey" | "courses" | "class-information" | "degree-survey"
@@ -19,16 +19,11 @@ function getPageFromHash(): AppPage {
 function App() {
   const [page, setPage] = useState<AppPage>(getPageFromHash)
   const [deleteError, setDeleteError] = useState("")
+  const [authError, setAuthError] = useState("")
+  const [isCheckingSession, setIsCheckingSession] = useState(true)
   const [showDelete, setShowDelete] = useState(false)
   const [deletePassword, setDeletePassword] = useState("")
-  const [user, setUser] = useState<{ id: number; email: string } | null>(() => {
-    try {
-      const saved = window.localStorage.getItem("courseExplorer.auth.v1")
-      return saved ? JSON.parse(saved) : null
-    } catch {
-      return null
-    }
-  })
+  const [user, setUser] = useState<{ id: number; email: string } | null>(null)
 
   useEffect(() => {
     function handleHashChange() {
@@ -39,51 +34,98 @@ function App() {
     return () => window.removeEventListener("hashchange", handleHashChange)
   }, [])
 
+  useEffect(() => {
+    let active = true
+    void fetch("/api/auth/me")
+      .then(async (response) => {
+        if (response.status === 401) return null
+        const data: unknown = await response.json()
+        if (!response.ok) {
+          const message =
+            data && typeof data === "object" && "error" in data
+              ? data.error
+              : null
+          throw new Error(
+            typeof message === "string"
+              ? message
+              : "Could not verify the current account."
+          )
+        }
+        if (
+          !data ||
+          typeof data !== "object" ||
+          !("id" in data) ||
+          typeof data.id !== "number" ||
+          !("email" in data) ||
+          typeof data.email !== "string"
+        ) {
+          throw new Error("The authentication service returned an invalid response.")
+        }
+        return { id: data.id, email: data.email }
+      })
+      .then((authenticatedUser) => {
+        if (active) setUser(authenticatedUser)
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setAuthError(
+            error instanceof Error
+              ? `Unable to verify your account: ${error.message}`
+              : "Unable to verify your account."
+          )
+        }
+      })
+      .finally(() => {
+        if (active) setIsCheckingSession(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
+
   function authenticate(authUser: { id: number; email: string }) {
-    window.localStorage.setItem(
-      "courseExplorer.auth.v1",
-      JSON.stringify(authUser)
-    )
+    setAuthError("")
     setUser(authUser)
   }
 
-  function logout() {
-    window.localStorage.removeItem("courseExplorer.auth.v1")
-    setUser(null)
+  async function logout() {
+    setAuthError("")
+    try {
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      })
+      if (!response.ok) {
+        const data = await response.json().catch(() => null)
+        throw new Error(data?.error ?? "Could not sign out.")
+      }
+      setUser(null)
+    } catch (error) {
+      setAuthError(
+        error instanceof Error
+          ? `Unable to sign out: ${error.message}`
+          : "Unable to sign out."
+      )
+    }
   }
 
   async function deleteAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setDeleteError("")
 
-    if (user.id === 0) {
-      if (await deleteLocalAccount(user.email, deletePassword)) {
-        window.localStorage.removeItem("courseExplorer.auth.v1")
-        setUser(null)
-        setShowDelete(false)
-        setDeletePassword("")
-      } else {
-        setDeleteError(
-          user.email === "demo@courseexplorer.local"
-            ? "The presentation account cannot be deleted."
-            : "Incorrect password."
-        )
-      }
-      return
-    }
-
     try {
       const response = await fetch("/api/auth/account", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: user.email, password: deletePassword }),
+        body: JSON.stringify({ password: deletePassword }),
       })
       const data = await response.json()
       if (!response.ok) {
         setDeleteError(data.error ?? "Could not delete account.")
         return
       }
-      window.localStorage.removeItem("courseExplorer.auth.v1")
       setUser(null)
       setShowDelete(false)
       setDeletePassword("")
@@ -96,8 +138,16 @@ function App() {
     }
   }
 
+  if (isCheckingSession) {
+    return (
+      <main className="app-shell" aria-busy="true">
+        <p>Checking your account...</p>
+      </main>
+    )
+  }
+
   if (!user) {
-    return <Auth onAuthenticated={authenticate} />
+    return <Auth onAuthenticated={authenticate} initialError={authError} />
   }
 
   return (
@@ -134,6 +184,7 @@ function App() {
         </nav>
         <div className="app-user-actions">
           <span>{user.email}</span>
+          {authError ? <p role="alert">{authError}</p> : null}
           <button type="button" onClick={logout}>
             Sign out
           </button>
