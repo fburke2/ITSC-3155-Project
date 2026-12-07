@@ -1,0 +1,102 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id              Int             @id @default(autoincrement())
+  email           String          @unique @db.VarChar(255)
+  passwordHash    String          @db.VarChar(255)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  inputInfo       UserInputInfo?
+  surveyInterests UserSurveyInterest[]
+  courseSelection CourseSelection?
+  degreeSurvey    UserDegreeSurvey?
+  sessions        UserSession[]
+}
+
+model UserInputInfo {
+  id            Int      @id @default(autoincrement())
+  userId        Int      @unique
+  hasDegree     Boolean?
+  degreeGoal    String?  @db.VarChar(255)
+  plannedDegree String?  @db.VarChar(255)
+  salaryRange   String?  @db.VarChar(100)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @default(now()) @updatedAt
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model UserSurveyInterest {
+  userId   Int
+  interest String @db.VarChar(100)
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, interest])
+  @@index([interest])
+}
+
+model Course {
+  id             Int              @id @default(autoincrement())
+  value          String           @unique @db.VarChar(100)
+  code           String?          @unique @db.VarChar(20)
+  name           String           @db.VarChar(255)
+  category       String           @db.VarChar(100)
+  creditHours    Decimal?         @db.Decimal(4, 1)
+  creditsToComplete Int?
+  semesters      Int?
+  salary         Decimal?         @db.Decimal(10, 2)
+  currency       String           @default("USD") @db.Char(3)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  selections     CourseSelection[]
+}
+
+model CourseSelection {
+  id         Int      @id @default(autoincrement())
+  userId     Int      @unique
+  courseId   Int
+  selectedAt DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  course     Course   @relation(fields: [courseId], references: [id], onDelete: Restrict)
+
+  @@index([courseId])
+}
+
+model UserDegreeSurvey {
+  id        Int                     @id @default(autoincrement())
+  userId    Int                     @unique
+  school    String                  @db.VarChar(255)
+  degree    String                  @db.VarChar(255)
+  createdAt DateTime                @default(now())
+  user      User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  classes   UserDegreeSurveyClass[]
+}
+
+model UserDegreeSurveyClass {
+  id                    Int             @id @default(autoincrement())
+  degreeSurveyId        Int
+  name                  String          @db.VarChar(255)
+  credits               Decimal         @db.Decimal(5, 1)
+  description           String?         @db.Text
+  degreeSurvey          UserDegreeSurvey @relation(fields: [degreeSurveyId], references: [id], onDelete: Cascade)
+
+  @@index([degreeSurveyId])
+}
+
+model UserSession {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  tokenHash String   @unique @db.Char(64)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}

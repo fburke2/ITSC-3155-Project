@@ -1,12 +1,11 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import "./app/src/ClassInformation.css"
+import {
+  readPersistedCourseSelection,
+  type CourseSelectionData,
+} from "./app/src/persistence"
 
-interface SelectedCourse {
-  version: 1
-  value: string
-  name: string
-  category: string
-}
+type SelectedCourse = CourseSelectionData
 
 interface CourseDetails {
   code: string
@@ -18,7 +17,6 @@ interface CourseDetails {
   prerequisites: string
 }
 
-const COURSE_SELECTION_STORAGE_KEY = "courseSelection.v1"
 const COURSE_UPDATED_EVENT = "courseSelectionUpdated"
 
 const courseDetailsByValue: Record<string, CourseDetails> = {
@@ -87,47 +85,48 @@ const courseDetailsByValue: Record<string, CourseDetails> = {
   },
 }
 
-function isValidSelectedCourse(value: unknown): value is SelectedCourse {
-  if (!value || typeof value !== "object") return false
-  const course = value as Partial<SelectedCourse>
-  return (
-    course.version === 1 &&
-    typeof course.value === "string" &&
-    typeof course.name === "string" &&
-    typeof course.category === "string"
-  )
-}
-
-function readSelectedCourse(): SelectedCourse | null {
-  try {
-    const stored = window.localStorage.getItem(COURSE_SELECTION_STORAGE_KEY)
-    if (!stored) return null
-    const parsed: unknown = JSON.parse(stored)
-    return isValidSelectedCourse(parsed) ? parsed : null
-  } catch {
-    return null
-  }
-}
-
 export default function ClassInformation() {
   const [selectedCourse, setSelectedCourse] = useState<SelectedCourse | null>(
-    () => (typeof window === "undefined" ? null : readSelectedCourse())
+    null
   )
+  const [isLoading, setIsLoading] = useState(true)
+  const [persistenceError, setPersistenceError] = useState("")
+  const selectionRevision = useRef(0)
 
   useEffect(() => {
-    function updateSelectedCourse() {
-      setSelectedCourse(readSelectedCourse())
+    let active = true
+    async function updateSelectedCourse() {
+      const revision = selectionRevision.current
+      try {
+        const saved = await readPersistedCourseSelection()
+        if (!active || revision !== selectionRevision.current) return
+        setSelectedCourse(saved)
+        setPersistenceError("")
+      } catch (error) {
+        if (!active || revision !== selectionRevision.current) return
+        setPersistenceError(
+          error instanceof Error
+            ? error.message
+            : "Could not load the saved course selection."
+        )
+      } finally {
+        if (active && revision === selectionRevision.current) {
+          setIsLoading(false)
+        }
+      }
     }
 
-    function handleStorage(event: StorageEvent) {
-      if (event.key === COURSE_SELECTION_STORAGE_KEY) updateSelectedCourse()
+    function handleSelectionUpdated() {
+      selectionRevision.current += 1
+      setIsLoading(true)
+      void updateSelectedCourse()
     }
 
-    window.addEventListener("storage", handleStorage)
-    window.addEventListener(COURSE_UPDATED_EVENT, updateSelectedCourse)
+    void updateSelectedCourse()
+    window.addEventListener(COURSE_UPDATED_EVENT, handleSelectionUpdated)
     return () => {
-      window.removeEventListener("storage", handleStorage)
-      window.removeEventListener(COURSE_UPDATED_EVENT, updateSelectedCourse)
+      active = false
+      window.removeEventListener(COURSE_UPDATED_EVENT, handleSelectionUpdated)
     }
   }, [])
 
@@ -143,7 +142,16 @@ export default function ClassInformation() {
         <p>Review the requirements and topics for the course you selected.</p>
       </header>
 
-      {!selectedCourse || !details ? (
+      {persistenceError ? (
+        <section className="class-information-empty" aria-live="polite">
+          <h2>Could not load your selected course</h2>
+          <p role="alert">{persistenceError}</p>
+        </section>
+      ) : isLoading ? (
+        <section className="class-information-empty" aria-live="polite">
+          <h2>Loading your selected course...</h2>
+        </section>
+      ) : !selectedCourse || !details ? (
         <section className="class-information-empty" aria-live="polite">
           <h2>Select a course to see its information</h2>
           <p>Choose a course from Course Selection to view its hours, topics, format, and prerequisites.</p>
