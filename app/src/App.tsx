@@ -8,7 +8,11 @@ import DegreeSurvey from "../../DegreeSurvey"
 import Auth from "./Auth"
 import "./App.css"
 
-type AppPage = "survey" | "courses" | "class-information" | "degree-survey"
+type AppPage =
+  | "survey"
+  | "courses"
+  | "class-information"
+  | "degree-survey"
 
 function getPageFromHash(): AppPage {
   if (window.location.hash === "#class-information") return "class-information"
