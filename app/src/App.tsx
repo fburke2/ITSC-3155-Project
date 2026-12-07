@@ -5,6 +5,7 @@ import Course_Selection from "../../Course_Selection"
 import CourseInformation from "../../CourseInformation"
 import ClassInformation from "../../ClassInformation"
 import DegreeSurvey from "../../DegreeSurvey"
+import CertificationAdvisor from "../../CertificationAdvisor"
 import Auth from "./Auth"
 import "./App.css"
 
@@ -13,10 +14,12 @@ type AppPage =
   | "courses"
   | "class-information"
   | "degree-survey"
+  | "certification-advisor"
 
 function getPageFromHash(): AppPage {
   if (window.location.hash === "#class-information") return "class-information"
   if (window.location.hash === "#degree-survey") return "degree-survey"
+  if (window.location.hash === "#certification-advisor") return "certification-advisor"
   return window.location.hash === "#courses" ? "courses" : "survey"
 }
 
@@ -180,6 +183,12 @@ function App() {
             Degree Survey
           </a>
           <a
+            href="#certification-advisor"
+            aria-current={page === "certification-advisor" ? "page" : undefined}
+          >
+            Certification Advisor
+          </a>
+          <a
             href="#class-information"
             aria-current={page === "class-information" ? "page" : undefined}
           >
@@ -250,6 +259,8 @@ function App() {
           </section>
         ) : page === "degree-survey" ? (
           <DegreeSurvey />
+        ) : page === "certification-advisor" ? (
+          <CertificationAdvisor />
         ) : (
           <ClassInformation />
         )}

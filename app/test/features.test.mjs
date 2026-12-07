@@ -612,6 +612,23 @@ describe("Application navigation", () => {
     })
   })
 
+  it("opens the certification advisor from the top navigation tab", async () => {
+    window.location.hash = "#survey"
+    render(React.createElement(App))
+    const advisorLink = await screen.findByRole("link", {
+      name: "Certification Advisor",
+    })
+
+    fireEvent.click(advisorLink)
+
+    await waitFor(() => {
+      assert.ok(
+        screen.getByRole("heading", { name: "Certification Advisor" })
+      )
+    })
+    assert.equal(window.location.hash, "#certification-advisor")
+  })
+
   it("saves school, degree, and repeatable class details", async () => {
     window.location.hash = "#degree-survey"
     const originalFetch = globalThis.fetch
